@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.20 — 2026-11-30
+
+### Fixed
+- **Scrolling screenshots capture the whole page again.** On pages that scroll further per mouse-wheel notch than GlassBar expected (it depends on Windows' wheel setting and the browser), the capture stopped after the first screen. It now follows however far the page moves.
+- **You no longer watch the page scroll.** After you pick a window, the screen stays frozen with a "Capturing page…" badge while the page scrolls behind it; the shot is taken from the window itself, so nothing in front of it gets in. The page is scrolled back to where it was when it's done.
+
 ## 0.6.19 — 2026-11-11
 
 ### Fixed
