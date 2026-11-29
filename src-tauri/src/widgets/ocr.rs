@@ -260,19 +260,24 @@ pub struct OcrItem { pub id: i64, pub at: i64, pub text: String, pub mode: Strin
 /// OCR returns the recognised text; screenshots return "saved".
 #[tauri::command]
 pub async fn ocr_snap_finish(app: AppHandle, x: u32, y: u32, w: u32, h: u32, window: Option<isize>) -> Result<String, String> {
-    hide(&app);
     let purpose = std::mem::take(&mut *PURPOSE.lock().unwrap());
+    // A scrolling capture keeps the frozen screen up (clicks and the wheel pass through it)
+    // while the page scrolls behind it, so the user never sees it move.
+    let scroll = purpose == "scroll";
+    match app.get_webview_window("snap") {
+        Some(w) if scroll => { let _ = w.set_ignore_cursor_events(true); let _ = w.emit("snap:busy", ()); }
+        _ => hide(&app),
+    }
     if purpose != "ocr" && !purpose.is_empty() {
         let a = app.clone();
         let r = crate::widgets::blocking(move || -> Result<String, String> {
             let shot = SHOT.lock().unwrap().take().ok_or("no screenshot")?;
             if purpose == "scroll" {
                 let win = WINDOWS.lock().unwrap().iter().find(|w| Some(w.id) == window).cloned().ok_or("pick a window to scroll")?;
-                std::thread::sleep(std::time::Duration::from_millis(150)); // let the overlay vanish
-                // The dock shows a Stop button while this runs.
                 let _ = a.emit("capture:scrolling", true);
                 let r = super::screenshots::scroll_capture(&win);
                 let _ = a.emit("capture:scrolling", false);
+                hide(&a); // before the (slow) save of a tall picture
                 let (px, pw, ph) = r?;
                 super::screenshots::save(&a, px, pw, ph, "scroll")?;
             } else {
@@ -281,7 +286,12 @@ pub async fn ocr_snap_finish(app: AppHandle, x: u32, y: u32, w: u32, h: u32, win
                 super::screenshots::save(&a, px, cw, ch, kind)?;
             }
             Ok("saved".into())
-        }).await?;
+        }).await;
+        if scroll {
+            hide(&app);
+            if let Some(w) = app.get_webview_window("snap") { let _ = w.set_ignore_cursor_events(false); }
+        }
+        let r = r?;
         if let Err(e) = &r { let _ = app.emit("capture:done", json!({ "kind": "error", "text": e })); }
         return r;
     }

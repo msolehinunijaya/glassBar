@@ -146,11 +146,12 @@ pub fn scroll_capture(win: &WinRect) -> Result<(Vec<u8>, u32, u32), String> {
     STOP.store(false, Ordering::Relaxed);
     let s = screen();
     let at = (win.x + win.w / 2, win.y + win.h / 2);
-    s.scroll_window(win.id, at, 0, true); // bring it forward (before measuring what covers it)
+    s.scroll_window(win.id, at, 0, true); // bring it forward (behind the frozen overlay)
     std::thread::sleep(Duration::from_millis(300));
-    let (cx, cy, cw, ch) = s.unobscured(win.id, (win.x, win.y, win.w, win.h));
-    if ch < 120 { return Err("the window is mostly covered".into()); }
-    let grab = || s.capture_rect(cx, cy, cw, ch).ok_or_else(|| "couldn't capture the window".to_string());
+    let (cw, ch) = (win.w, win.h);
+    if ch < 120 { return Err("the window is too short".into()); }
+    // The window's own pixels: the frozen overlay in front hides the scrolling from the user.
+    let grab = || s.capture_window(win.id, win.x, win.y, cw, ch).ok_or_else(|| "couldn't capture the window".to_string());
     let (w, n) = (cw as usize, ch as usize);
     // Browsers scroll smoothly: wait until the picture stops moving (two frames alike,
     // at most ~1.5 s) so a frame is never taken mid-animation.
@@ -178,6 +179,7 @@ pub fn scroll_capture(win: &WinRect) -> Result<(Vec<u8>, u32, u32), String> {
     // Rows one wheel notch scrolls this page, from the steps that lined up (browsers: 100 px).
     let mut per_notch: Option<f64> = None;
     let mut bar = 0; // scrollbar columns at the right, cut off at the end
+    let mut sent: Vec<i32> = Vec::new(); // wheel steps that moved the page, undone at the end
     // The last rows of the view are left out of every join (and added once, from the last
     // frame): browsers round the page's bottom corners, which would mark every seam.
     const SEAM: usize = 12;
@@ -231,10 +233,15 @@ pub fn scroll_capture(win: &WinRect) -> Result<(Vec<u8>, u32, u32), String> {
         if bar == 0 { bar = scrollbar_cols(&prev, &next, w, top..n - bottom - d, d, w - right, 40.min(w / 8)); }
         if d * 3 < view { notches = (notches * 2).min(15); } else if d * 10 > view * 7 { notches = (notches / 2).max(1); }
         body.extend_from_slice(&next[(n - bottom - SEAM - d) * row..(n - bottom - SEAM) * row]);
+        sent.push(notches);
         if body.len() / row > 30_000 { break; }
         prev = next;
         prev_c = next_c;
     }
+    // Put the page back where it was, so when the overlay lifts nothing seems to have moved:
+    // the same wheel steps in reverse (a notch's distance depends on the step's size).
+    for k in sent.iter().rev() { s.scroll_window(win.id, at, -k, false); std::thread::sleep(Duration::from_millis(40)); }
+    if !sent.is_empty() { let _ = settled(); }
     if let Some((_, bottom, _, _)) = layout { body.extend_from_slice(&prev[(n - bottom - SEAM) * row..]); }
     let h = body.len() / row;
     let Some((_, bottom, left, right)) = layout else { return Ok((body, w as u32, h as u32)) };

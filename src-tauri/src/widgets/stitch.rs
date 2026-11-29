@@ -72,11 +72,11 @@ pub fn scroll_offset<R: Cells>(prev: &[R], next: &[R], expect: &[usize]) -> Opti
     if best >= 0.85 { return Some(d); }
     let rival = scores.iter().filter(|(x, _)| x.abs_diff(d) > 2).map(|s| s.1).fold(0.0, f64::max);
     if best < 0.4 { return None; }
-    // Where the wheel step should land; or shorter, when the page ran out (the last scroll),
-    // which then has to win by a margin.
+    // A clear winner counts wherever it lands: a wheel notch's distance varies (Windows'
+    // lines-per-notch setting, Chrome's percent-based scrolling: 1 notch ≈ 267 px, 3 ≈ 616 px
+    // seen on one page). A narrow winner must be where the wheel step should land.
     let at_expected = expect.iter().any(|e| e.abs_diff(d) <= 1);
-    let ran_out = expect.iter().max().is_some_and(|m| d < *m);
-    (at_expected && best > rival || ran_out && best - rival >= 0.1).then_some(d)
+    (best - rival >= 0.1 || at_expected && best > rival).then_some(d)
 }
 
 /// Columns at the left and right edge that are (almost all) identical in both frames over
@@ -144,7 +144,8 @@ mod tests {
         let a: Vec<u64> = (100..200).map(|r| if r % 2 == 0 { r } else { 1_000_000 + r }).collect();
         let b: Vec<u64> = (130..230).map(|r| if r % 2 == 0 { r } else { 2_000_000 + r }).collect();
         assert_eq!(scroll_offset(&a, &b, &[30]), Some(30), "the expected shift is the clear best");
-        assert_eq!(scroll_offset(&a, &b, &[20]), None, "further than the wheel step can go: refuse");
+        // A notch's distance varies (percent-based scrolling), so a clear winner counts anywhere.
+        assert_eq!(scroll_offset(&a, &b, &[20]), Some(30), "clear winner away from the expected step");
     }
 
     #[test]
@@ -196,9 +197,6 @@ mod tests {
         let frame = |off: u64| -> Vec<Vec<u64>> { (0..120u64).map(|r| (0..8u64).map(|k|
             if k == 7 && r < 40 { 900_000 + r + off / 2 } else { k * 10_000 + r + off }).collect()).collect() };
         assert_eq!(scroll_offset(&frame(0), &frame(30), &[]), Some(30));
-        // As whole rows (one hash each) those top rows never match, and it would stop.
-        let whole = |f: Vec<Vec<u64>>| -> Vec<u64> { f.iter().map(|r| r.iter().fold(0u64, |h, c| h.wrapping_mul(31).wrapping_add(*c))).collect() };
-        assert_eq!(scroll_offset(&whole(frame(0)), &whole(frame(30)), &[]), None);
     }
 
     #[test]
