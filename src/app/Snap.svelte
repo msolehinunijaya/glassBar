@@ -14,6 +14,8 @@
   let img = $state<HTMLImageElement>();
   const ocrW = $derived(store.config ? profile().widgets.find((w) => w.id === 'ocr') : undefined);
   const ocr = $derived(ocrW?.settings ?? {});
+  // Scrolling capture running: the frozen screen stays up (click-through) until it's done.
+  let busy = $state(false);
   const picking = $derived(view?.purpose === 'window' || view?.purpose === 'scroll');
   const k = () => (img && innerWidth ? img.naturalWidth / innerWidth : devicePixelRatio); // screenshot px per CSS px
   const hint = $derived(!view ? '' : view.purpose === 'display' ? 'Click a display to capture it (or press its number)'
@@ -22,10 +24,11 @@
     ? `Drag to grab text · ${ocr.mode ?? 'text'}`
     : view.purpose === 'region' ? 'Drag to select an area'
     : view.purpose === 'window' ? 'Click a window to capture it'
-    : 'Click a window to capture its whole scrolling page (it will scroll by itself)');
+    : busy ? 'Capturing the whole page…'
+    : 'Click a window to capture its whole scrolling page');
 
   async function load() {
-    start = cur = null; hover = null;
+    start = cur = null; hover = null; busy = false;
     const v = await ipc.ocrShot();
     if (!v) return;
     // Decode the screenshot before the window appears, so it never flashes black.
@@ -40,7 +43,8 @@
   $effect(() => {
     load();
     const off = listen('snap:ready', load);
-    return () => { off.then((f) => f()); };
+    const offBusy = listen('snap:busy', () => (busy = true));
+    return () => { off.then((f) => f()); offBusy.then((f) => f()); };
   });
 
   // The hint sits at the top of the display with the pointer (the overlay may span several).
@@ -66,7 +70,7 @@
   // showed a black window for a moment (the window behind the picture is black).
   function cancel() { start = cur = null; hover = null; ipc.ocrSnapCancel(); }
   async function finishWindow(w: WinRect) {
-    hover = null;
+    if (view?.purpose !== 'scroll') hover = null; // a scrolling capture keeps it highlighted
     await ipc.ocrSnapFinish(w.x, w.y, w.w, w.h, w.id).catch(() => {});
   }
   async function finishRect() {
@@ -167,6 +171,7 @@
   function move(e: PointerEvent) {
     if (pickingDisplay) { hoverDisplay = displayAt(e.clientX, e.clientY); return; }
     if (color) { const s = k(); pos = { x: Math.floor(e.clientX * s), y: Math.floor(e.clientY * s) }; return; }
+    if (busy) return;
     if (picking) hover = windowAt(e.clientX, e.clientY);
     else if (start) cur = { x: e.clientX, y: e.clientY };
   }
@@ -190,7 +195,8 @@
   {#if box && view}
     <div class="sel" style:left="{box.x}px" style:top="{box.y}px" style:width="{box.w}px" style:height="{box.h}px"
          style:background-image="url({view.img})" style:background-position="{-box.x}px {-box.y}px">
-      {#if picking && hover}<span class="tag">{hover.title}</span>{/if}
+      {#if picking && hover && !busy}<span class="tag">{hover.title}</span>{/if}
+      {#if busy}<div class="busy"><i></i>Capturing page…</div>{/if}
     </div>
   {/if}
   {#if color && pos && at && hex}
@@ -216,7 +222,7 @@
       <button class="all" onpointerdown={(e) => e.stopPropagation()} onclick={() => finishDisplay('all')}><b>A</b>All displays</button>
     </div>
   {/if}
-  {#if view}<div class="hint" style:left={hintAt ? `${hintAt.x}px` : null} style:top={hintAt ? `${hintAt.y}px` : null}>{hint} · Esc to cancel</div>{/if}
+  {#if view}<div class="hint" style:left={hintAt ? `${hintAt.x}px` : null} style:top={hintAt ? `${hintAt.y}px` : null}>{hint}{busy ? '' : ' · Esc to cancel'}</div>{/if}
 </div>
 
 <style>
@@ -244,6 +250,13 @@
   .val i { width: 16px; height: 16px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.4); }
   .val span { opacity: 0.7; }
   .snap::before { content: ''; position: absolute; inset: 0; background: rgba(0, 0, 0, 0.35); pointer-events: none; }
+  /* Scrolling capture running: a badge in the middle of the picked window. */
+  .busy { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: flex; align-items: center; gap: 10px;
+          padding: 12px 20px; border-radius: 999px; background: rgba(20, 20, 24, 0.85); color: #fff; white-space: nowrap;
+          font: 500 15px Poppins, 'Segoe UI Variable', sans-serif; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4); }
+  .busy i { width: 16px; height: 16px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.3); border-top-color: #fff; animation: spin 0.8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .busy i { animation-duration: 2.4s; } }
   .probe { display: none; }
   .sel { position: absolute; background-size: 100vw 100vh; outline: 2px solid #0a84ff; box-shadow: 0 0 0 1px rgba(255,255,255,0.6); pointer-events: none; }
   .tag { position: absolute; left: 6px; top: 6px; max-width: 60%; padding: 3px 8px; border-radius: calc(8px * var(--rs)); background: #0a84ff; color: #fff;
